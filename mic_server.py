@@ -80,6 +80,7 @@ async def handle(reader, writer):
         print(f"Recording from {winner}")
         await listen(win_reader, winner)
     finally:
+        print(f"Recording stopped with {winner}")
         win_writer.close()
         busy = False
 
