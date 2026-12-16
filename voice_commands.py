@@ -51,7 +51,9 @@ def transcribe(pcm):
 
 
 def classify(text):
+    print(f"Transcribed: {text}")
     scores = EXAMPLES @ embed([text])[0]
+    
     best = int(scores.argmax())
     intent = LABELS[best] if scores[best] >= THRESHOLD else None
 
