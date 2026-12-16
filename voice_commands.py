@@ -1,3 +1,5 @@
+import json
+import paho.mqtt.publish as publish
 import numpy as np
 from faster_whisper import WhisperModel
 from fastembed import TextEmbedding
@@ -18,6 +20,13 @@ INTENTS = {
     "overhead": ["turn on overhead", "turn off overhead", "overhead on", "overhead off", "overhead"],
     "window_on": ["turn window light on", "turn on the sconces", "sconces on", "window on"],
     "window_off": ["turn window light off", "turn off the sconces", "sconces off", "window off"]
+}
+
+REMOTES = {
+    "lamp": "LampON",
+    "overhead": "OverheadON",
+    "window_on": "WindowON",
+    "window_off": "WindowOFF",
 }
 
 stt = WhisperModel(os.getenv("WHISPER_MODEL", "base.en"), device="cpu", compute_type="int8")
@@ -55,27 +64,20 @@ def classify(text):
 
 
 def run_command(intent, text):
-    match intent:
-        case "lamp":
-            print("lamp toggle")
-        case "overhead":
-            print("overhead toggle")
-        case "window_on":
-            print("window on")
-        case "window_off":
-            print("window off")
-        case _:
-            print("Unknown intent")
+    name = REMOTES.get(intent)
+    if not name:
+        print("Unknown intent")
+        return
+
+    user = os.getenv("MQTT_USER")
+    auth = {"username": user, "password": os.getenv("MQTT_PASSWORD")} if user else None
+    try:
+        publish.single("rf_rem/command",
+                       json.dumps({"action": "play", "name": name}),
+                       hostname="localhost", port=1883, auth=auth)
+        print(f"Sent play: {name}")
+    except Exception as e:
+        print(f"MQTT publish failed: {e}")
 
 def is_confident(intent, score):
     return intent is not None and score >= EARLY_THRESHOLD
-
-# def handle_audio(device_id, pcm):
-#     text = transcribe(pcm)
-#     if not text:
-#         print("Heard nothing")
-#         return
-#     intent, score = classify(text)
-#     print(f"[{device_id}] {text!r} -> {intent} ({score:.2f})")
-#     if intent:
-#         run_command(intent, text)
