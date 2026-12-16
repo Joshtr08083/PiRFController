@@ -30,7 +30,7 @@
 static const char *TAG = "WAKE_LED";
 
 // --- Network Settings (change these) ---
-#define PI_IP                "192.168.1.100"
+#define PI_IP                "192.168.0.142"
 #define PI_PORT              65515
 #define DEVICE_ID            "mic1"   // unique per board
 

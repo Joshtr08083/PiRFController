@@ -32,6 +32,6 @@
     "--query-driver=**",
     "--compile-commands-dir=/home/joshua/Documents/VSCode/Github/esp32_mic_sat/build"
   ],
-  "idf.port": "/dev/ttyUSB0",
+  "idf.port": "/dev/ttyACM0",
   "idf.flashType": "UART"
 }
