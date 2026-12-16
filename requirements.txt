@@ -25,6 +25,7 @@ pillow==13.0.0
 protobuf==7.37.0
 py_rust_stemmers==0.1.8
 pyserial==3.5
+python-dotenv==1.2.4
 PyYAML==6.0.5
 requests==2.34.2
 tokenizers==0.23.3

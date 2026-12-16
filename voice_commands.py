@@ -3,11 +3,13 @@ from faster_whisper import WhisperModel
 from fastembed import TextEmbedding
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+load_dotenv()
+os.environ.setdefault("HF_HUB_OFFLINE", "1") 
 MODEL_DIR = Path(__file__).parent / "models"
 
-THRESHOLD = 0.6   # raise if random speech triggers commands
+THRESHOLD = float(os.getenv("THRESHOLD", "0.6"))  # raise if random speech triggers commands
 
 INTENTS = {
     "lamp": ["turn on the lamp", "turn off the lamp", "lamp on", "lamp off", "lamp"],
@@ -16,7 +18,7 @@ INTENTS = {
     "window_off": ["turn window light off", "turn off the sconces", "sconces off", "window off"]
 }
 
-stt = WhisperModel("base.en", device="cpu", compute_type="int8")
+stt = WhisperModel(os.getenv("WHISPER_MODEL", "base.en"), device="cpu", compute_type="int8")
 embedder = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", cache_dir=str(MODEL_DIR))
 
 

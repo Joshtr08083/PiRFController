@@ -4,8 +4,12 @@ import asyncio
 import json
 from pathlib import Path
 from voice_commands import handle_audio
+import os
+from dotenv import load_dotenv
 
-PORT = 65515
+load_dotenv()
+
+PORT = PORT = int(os.getenv("PORT", "65515"))
 WINDOW = 0.25       # seconds to wait for other mics
 IDLE_TIMEOUT = 3    # give up on a connection that goes quiet
 OUT_DIR = Path("recordings")

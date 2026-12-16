@@ -3,9 +3,12 @@ import json
 import time
 import os
 import paho.mqtt.client as mqtt
+from dotenv import load_dotenv
+
+load_dotenv()
 
 SERIAL = {
-    "PORT": "/dev/ttyAMA2",
+    "PORT": os.getenv("SERIAL_PORT"),
     "BAUD": 115200,
     "TIMEOUT": 1
 }
@@ -13,8 +16,8 @@ SERIAL = {
 MQTT = {
     "HOST": "localhost",
     "PORT": 1883,
-    "USER": None,
-    "PASSWORD": None,
+    "USER": os.getenv("MQTT_USER"),
+    "PASSWORD": os.getenv("MQTT_PASSWORD"),
     "TOPIC_CMD": "rf_rem/command",
     "TOPIC_STATUS": "rf_rem/status",
     "TOPIC_DISCOVERY": "homeassistant/button/rf_rem/{name}/config"
@@ -250,7 +253,8 @@ def main():
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, userdata={"ser": ser, "remotes": remotes})
     client.on_connect = on_connect
     client.on_message = on_message
-    
+
+    print("Conencting to MQTT as " + MQTT["USER"]);
     if (MQTT["USER"]):
         client.username_pw_set(MQTT["USER"], MQTT["PASSWORD"])
     
