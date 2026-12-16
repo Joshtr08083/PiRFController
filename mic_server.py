@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from voice_commands import handle_audio
+from voice_commands import transcribe, classify, is_confident, run_command
 import os
 from dotenv import load_dotenv
 
@@ -18,14 +18,37 @@ candidates = []
 busy = False
 
 
-async def receive_audio(reader):
+STEP = 16000   # bytes, 0.5 s of audio
+
+async def listen(reader, device_id):
     audio = bytearray()
+
+    async def receive():
+        try:
+            while chunk := await asyncio.wait_for(reader.read(4096), IDLE_TIMEOUT):
+                audio.extend(chunk)
+        except (asyncio.TimeoutError, ConnectionError):
+            pass
+
+    receiver = asyncio.create_task(receive())
+    previous, seen = None, 0
     try:
-        while chunk := await asyncio.wait_for(reader.read(4096), IDLE_TIMEOUT):
-            audio.extend(chunk)
-    except (asyncio.TimeoutError, ConnectionError):
-        print("Connection dropped, keeping what arrived")
-    return bytes(audio)
+        while True:
+            finished = receiver.done()
+            if not finished and len(audio) - seen < STEP:
+                await asyncio.sleep(0.05)
+                continue
+            seen = len(audio)
+            text = await asyncio.to_thread(transcribe, bytes(audio))
+            intent, score = classify(text) if text else (None, 0.0)
+            if finished or (intent == previous and is_confident(intent, score)):
+                break
+            previous = intent
+    finally:
+        receiver.cancel()
+
+    if intent:
+        run_command(intent, text)
 
 async def handle(reader, writer):
     global busy
@@ -55,8 +78,7 @@ async def handle(reader, writer):
 
     try:
         print(f"Recording from {winner}")
-        audio = await receive_audio(win_reader)
-        await asyncio.to_thread(handle_audio, winner, audio)
+        await listen(win_reader, winner)
     finally:
         win_writer.close()
         busy = False

@@ -4,12 +4,14 @@ from fastembed import TextEmbedding
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+import re
 
 load_dotenv()
 os.environ.setdefault("HF_HUB_OFFLINE", "1") 
 MODEL_DIR = Path(__file__).parent / "models"
 
 THRESHOLD = float(os.getenv("THRESHOLD", "0.6"))  # raise if random speech triggers commands
+EARLY_THRESHOLD = float(os.getenv("EARLY_THRESHOLD", "0.75"))
 
 INTENTS = {
     "lamp": ["turn on the lamp", "turn off the lamp", "lamp on", "lamp off", "lamp"],
@@ -43,6 +45,12 @@ def classify(text):
     scores = EXAMPLES @ embed([text])[0]
     best = int(scores.argmax())
     intent = LABELS[best] if scores[best] >= THRESHOLD else None
+
+    # embeddings confuse on/off, so let the actual word decide
+    if intent and intent.startswith("window_"):
+        state = re.search(r"\b(on|off)\b", text.lower())
+        intent = f"window_{state[1]}" if state else None
+
     return intent, float(scores[best])
 
 
@@ -59,12 +67,15 @@ def run_command(intent, text):
         case _:
             print("Unknown intent")
 
-def handle_audio(device_id, pcm):
-    text = transcribe(pcm)
-    if not text:
-        print("Heard nothing")
-        return
-    intent, score = classify(text)
-    print(f"[{device_id}] {text!r} -> {intent} ({score:.2f})")
-    if intent:
-        run_command(intent, text)
+def is_confident(intent, score):
+    return intent is not None and score >= EARLY_THRESHOLD
+
+# def handle_audio(device_id, pcm):
+#     text = transcribe(pcm)
+#     if not text:
+#         print("Heard nothing")
+#         return
+#     intent, score = classify(text)
+#     print(f"[{device_id}] {text!r} -> {intent} ({score:.2f})")
+#     if intent:
+#         run_command(intent, text)
