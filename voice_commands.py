@@ -15,7 +15,7 @@ EARLY_THRESHOLD = float(os.getenv("EARLY_THRESHOLD", "0.75"))
 
 INTENTS = {
     "lamp": ["turn on the lamp", "turn off the lamp", "lamp on", "lamp off", "lamp"],
-    "overhead": ["turn on overhead", "turn off overhead", "room light on", "room light off", "big ass light on", "big ass light off", "ceiling"],
+    "overhead": ["turn on overhead", "turn off overhead", "overhead on", "overhead off", "overhead"],
     "window_on": ["turn window light on", "turn on the sconces", "sconces on", "window on"],
     "window_off": ["turn window light off", "turn off the sconces", "sconces off", "window off"]
 }
