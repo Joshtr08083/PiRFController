@@ -3,3 +3,4 @@
 remotes.json
 models/
 .env
+__pycache__
