@@ -28,7 +28,8 @@ INTENTS = {
     "lamp": ["turn on the lamp", "turn off the lamp", "lamp on", "lamp off", "lamp"],
     "overhead": ["turn on overhead", "turn off overhead", "overhead on", "overhead off", "overhead"],
     "window_on": ["turn window light on", "turn on the sconces", "sconces on", "window on"],
-    "window_off": ["turn window light off", "turn off the sconces", "sconces off", "window off"]
+    "window_off": ["turn window light off", "turn off the sconces", "sconces off", "window off"],
+    "all": ["turn on all lights", "lights", "why is it so dark in here", "all lights"]
 }
 
 REMOTES = {
@@ -80,22 +81,30 @@ def classify(text):
 
     return intent, float(scores[best])
 
-
-def run_command(intent, text):
-    name = REMOTES.get(intent)
-    if not name:
-        print("Unknown intent")
-        return
-
+def publish_remote_command(name):
     user = os.getenv("MQTT_USER")
     auth = {"username": user, "password": os.getenv("MQTT_PASSWORD")} if user else None
     try:
         publish.single("rf_rem/command",
-                       json.dumps({"action": "play", "name": name}),
-                       hostname="localhost", port=1883, auth=auth)
+                        json.dumps({"action": "play", "name": name}),
+                        hostname="localhost", port=1883, auth=auth)
         print(f"Sent play: {name}")
     except Exception as e:
         print(f"MQTT publish failed: {e}")
+
+def run_command(intent, text):
+    if (intent in REMOTES):
+        publish_remote_command()
+        return
+    
+    if (intent == "all"):
+        publish_remote_command(REMOTES["lamp"])
+        publish_remote_command(REMOTES["overhead"])
+        publish_remote_command(REMOTES["window_on"])
+        return
+    
+    print(f"Unknown intent {intent}")
+            
 
 def is_confident(intent, score):
     return intent is not None and score >= EARLY_THRESHOLD
