@@ -94,17 +94,16 @@ def publish_remote_command(name):
 
 def run_command(intent, text):
     if (intent in REMOTES):
-        publish_remote_command()
+        publish_remote_command(REMOTES.get(intent))
         return
     
     if (intent == "all"):
-        publish_remote_command(REMOTES["lamp"])
-        publish_remote_command(REMOTES["overhead"])
-        publish_remote_command(REMOTES["window_on"])
+        publish_remote_command(REMOTES.get("lamp"))
+        publish_remote_command(REMOTES.get("overhead"))
+        publish_remote_command(REMOTES.get("window_on"))
         return
     
     print(f"Unknown intent {intent}")
             
-
 def is_confident(intent, score):
     return intent is not None and score >= EARLY_THRESHOLD
