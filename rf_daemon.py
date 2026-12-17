@@ -254,7 +254,7 @@ def main():
     client.on_connect = on_connect
     client.on_message = on_message
 
-    print("Conencting to MQTT as " + MQTT["USER"]);
+    print(f"Connecting to MQTT as {MQTT['USER'] or 'anonymous'}")
     if (MQTT["USER"]):
         client.username_pw_set(MQTT["USER"], MQTT["PASSWORD"])
     
