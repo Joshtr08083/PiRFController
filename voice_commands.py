@@ -1,20 +1,29 @@
 import json
-import paho.mqtt.publish as publish
-import numpy as np
-from faster_whisper import WhisperModel
-from fastembed import TextEmbedding
 import os
+import re
 from pathlib import Path
 from dotenv import load_dotenv
-import re
 
-load_dotenv()
-os.environ.setdefault("HF_HUB_OFFLINE", "1") 
-MODEL_DIR = Path(__file__).parent / "models"
+BASE_DIR = Path(__file__).parent
+MODEL_DIR = BASE_DIR / "models"
+EMBED_MODEL = "all-MiniLM-L6-v2"
 
-THRESHOLD = float(os.getenv("THRESHOLD", "0.6"))  # raise if random speech triggers commands
+load_dotenv(BASE_DIR / ".env")
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("MOONSHINE_VOICE_CACHE", str(MODEL_DIR / "moonshine"))
+
+if not any(MODEL_DIR.glob(f"**/*{EMBED_MODEL}*/**/*.onnx")):
+    print("Embedding model missing, going online to download it")
+    os.environ["HF_HUB_OFFLINE"] = "0"    # this run only
+
+# these must come after the environment is set
+import numpy as np
+import paho.mqtt.publish as publish
+from fastembed import TextEmbedding
+from moonshine_voice import ModelArch, Transcriber, get_model_for_language
+
+THRESHOLD = float(os.getenv("THRESHOLD", "0.6"))
 EARLY_THRESHOLD = float(os.getenv("EARLY_THRESHOLD", "0.75"))
-
 INTENTS = {
     "lamp": ["turn on the lamp", "turn off the lamp", "lamp on", "lamp off", "lamp"],
     "overhead": ["turn on overhead", "turn off overhead", "overhead on", "overhead off", "overhead"],
@@ -29,8 +38,11 @@ REMOTES = {
     "window_off": "WindowOFF",
 }
 
-stt = WhisperModel(os.getenv("WHISPER_MODEL", "base.en"), device="cpu", compute_type="int8")
-embedder = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", cache_dir=str(MODEL_DIR))
+size = os.getenv("MOONSHINE_MODEL", "small").upper()    # tiny or small
+model_path, model_arch = get_model_for_language("en", ModelArch[f"{size}_STREAMING"])
+stt = Transcriber(model_path=model_path, model_arch=model_arch)
+stt.set_keyterms(["lamp", "overhead", "sconces", "window"])
+embedder = TextEmbedding(f"sentence-transformers/{EMBED_MODEL}", cache_dir=str(MODEL_DIR))
 
 
 def embed(texts):
@@ -42,12 +54,16 @@ LABELS = [name for name, phrases in INTENTS.items() for _ in phrases]
 EXAMPLES = embed([p for phrases in INTENTS.values() for p in phrases])
 
 
-def transcribe(pcm):
-    if len(pcm) < 2:
-        return ""
-    audio = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
-    segments, _ = stt.transcribe(audio, language="en", beam_size=1, vad_filter=True)
-    return " ".join(s.text.strip() for s in segments)
+def new_stream():
+    stream = stt.create_stream(update_interval=60)    # we trigger updates ourselves
+    stream.start()
+    return stream
+
+def transcribe(stream, pcm):
+    audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    stream.add_audio(audio.tolist(), 16000)
+    transcript = stream.update_transcription()
+    return " ".join(line.text.strip() for line in transcript.lines)
 
 
 def classify(text):

@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from voice_commands import transcribe, classify, is_confident, run_command
+from voice_commands import new_stream, transcribe, classify, is_confident, run_command
 import os
 from dotenv import load_dotenv
 
@@ -17,8 +17,8 @@ OUT_DIR = Path("recordings")
 candidates = []
 busy = False
 
-
-STEP = 16000   # bytes, 0.5 s of audio
+# about 0.3s of audio
+STEP = 9600
 
 async def listen(reader, device_id):
     audio = bytearray()
@@ -30,22 +30,30 @@ async def listen(reader, device_id):
         except (asyncio.TimeoutError, ConnectionError):
             pass
 
+    stream = new_stream()
     receiver = asyncio.create_task(receive())
-    previous, seen = None, 0
+    previous, fed = None, 0
     try:
         while True:
             finished = receiver.done()
-            if not finished and len(audio) - seen < STEP:
+            if not finished and len(audio) - fed < STEP:
                 await asyncio.sleep(0.05)
                 continue
-            seen = len(audio)
-            text = await asyncio.to_thread(transcribe, bytes(audio))
+            end = len(audio) // 2 * 2
+            chunk = bytes(audio[fed:end])
+            fed = end
+            if finished:
+                chunk += bytes(9600)    # silence, to force a last update
+            text = await asyncio.to_thread(transcribe, stream, chunk)
             intent, score = classify(text) if text else (None, 0.0)
-            if finished or (intent == previous and is_confident(intent, score)):
+            print(f"[{device_id}] {text!r} -> {intent} ({score:.2f})")
+
+            if finished or (intent and score >= 0.9) or (intent == previous and is_confident(intent, score)):
                 break
             previous = intent
     finally:
         receiver.cancel()
+        stream.close()
 
     if intent:
         run_command(intent, text)
