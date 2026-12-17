@@ -18,7 +18,7 @@ if not any(MODEL_DIR.glob(f"**/*{EMBED_MODEL}*/**/*.onnx")):
 
 # these must come after the environment is set
 import numpy as np
-import paho.mqtt.publish as publish
+import paho.mqtt.client as mqtt
 from fastembed import TextEmbedding
 from moonshine_voice import ModelArch, Transcriber, get_model_for_language
 
@@ -50,10 +50,14 @@ def embed(texts):
     v = np.array(list(embedder.embed(texts)))
     return v / np.linalg.norm(v, axis=1, keepdims=True)
 
-
 LABELS = [name for name, phrases in INTENTS.items() for _ in phrases]
 EXAMPLES = embed([p for phrases in INTENTS.values() for p in phrases])
 
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+if os.getenv("MQTT_USER"):
+    client.username_pw_set(os.getenv("MQTT_USER"), os.getenv("MQTT_PASSWORD"))
+client.connect_async("localhost", 1883)
+client.loop_start()  
 
 def new_stream():
     stream = stt.create_stream(update_interval=60)    # we trigger updates ourselves
@@ -81,26 +85,19 @@ def classify(text):
 
     return intent, float(scores[best])
 
-def publish_remote_command(name):
-    user = os.getenv("MQTT_USER")
-    auth = {"username": user, "password": os.getenv("MQTT_PASSWORD")} if user else None
-    try:
-        publish.single("rf_rem/command",
-                        json.dumps({"action": "play", "name": name}),
-                        hostname="localhost", port=1883, auth=auth)
-        print(f"Sent play: {name}")
-    except Exception as e:
-        print(f"MQTT publish failed: {e}")
+def publish_mqtt_command(name):
+    client.publish("rf_rem/command", json.dumps({"action": "play", "name": name}))
+    print(f"Sent play: {name}")
 
 def run_command(intent, text):
     if (intent in REMOTES):
-        publish_remote_command(REMOTES.get(intent))
+        publish_mqtt_command(REMOTES.get(intent))
         return
     
     if (intent == "all"):
-        publish_remote_command(REMOTES.get("lamp"))
-        publish_remote_command(REMOTES.get("overhead"))
-        publish_remote_command(REMOTES.get("window_on"))
+        publish_mqtt_command(REMOTES.get("lamp"))
+        publish_mqtt_command(REMOTES.get("overhead"))
+        publish_mqtt_command(REMOTES.get("window_on"))
         return
     
     print(f"Unknown intent {intent}")
