@@ -36,8 +36,8 @@ DEVICES = {
 
 # not really needed tbh, but leave for now
 SCENES = {
-    "night mode": ("all", "off"),
-    "why is it so dark in here": ("all", "on"),
+    ("all", "off"): ["night mode", "goodnight", "bedtime", "turn out the lights"],
+    ("all", "on"):  ["why is it so dark in here", "i can't see"],
 }
 
 # mqtt remote names, this will need to manually updated unless i add some auto check later but unlikely
@@ -69,7 +69,7 @@ def embed(texts):
 
 # fuzzy fallback examples: (phrase, (device, implied_state))
 _examples = [(p, (name, None)) for name, d in DEVICES.items() for p in d["say"]]
-_examples += list(SCENES.items())
+_examples += [(p, target) for target, phrases in SCENES.items() for p in phrases]
 EXAMPLES = embed([p for p, _ in _examples])
 LABELS = [label for _, label in _examples]
 
