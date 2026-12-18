@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,10 +33,14 @@ static const char *TAG = "WAKE_LED";
 // --- Network Settings (change these) ---
 #define PI_IP                "192.168.0.142"
 #define PI_PORT              65515
-#define DEVICE_ID            "mic1"   // unique per board
+#define DEVICE_ID            "mic3"   // unique per board
 
 #define AUDIO_BUF_BYTES      (32 * 1024)  // about 1s of 16kHz 16-bit audio
-#define VOL_HISTORY          64           // recent frames of volume
+#define VOL_HISTORY          64           // recent frames of raw level (~2s)
+
+// Set to 1 to log the raw level and wake score about once a second while idle.
+// Useful for comparing boards in a quiet room. Set to 0 when you're done.
+#define DEBUG_LEVELS         1
 
 // --- Onboard NeoPixel Pin (GPIO 48 on most S3-DevKitC boards; try 38 if it doesn't light) ---
 #define NEOPIXEL_GPIO        GPIO_NUM_48
@@ -60,7 +65,11 @@ static TaskHandle_t net_task_handle = NULL;
 static atomic_bool capturing;   // detect task is still adding audio
 static atomic_bool net_busy;    // network task is handling a session
 static atomic_bool net_done;    // Pi hung up, or the connection ended
-static float wake_volume = 0;
+static float wake_volume = 0;   // now an SNR score in dB, not raw volume
+
+// --- raw mic level history, written by feed_task, read by detect task ---
+static float raw_db[VOL_HISTORY];
+static atomic_uint raw_count;
 
 // --- NeoPixel Initialization & Helper ---
 static void init_neopixel(void) {
@@ -228,6 +237,8 @@ static void init_i2s_mic(void) {
 }
 
 // --- Audio Feed Task ---
+// CHANGED: removes DC offset, clamps instead of wrapping, and records the
+// raw level of every chunk so the detect task can score the wake word.
 static void feed_task(void *arg) {
     esp_afe_sr_data_t *afe_data = (esp_afe_sr_data_t *)arg;
     int chunksize = afe_handle->get_feed_chunksize(afe_data);
@@ -236,14 +247,62 @@ static void feed_task(void *arg) {
     int16_t *afe_buff = malloc(chunksize * sizeof(int16_t));
     size_t bytes_read = 0;
 
+    float dc_est = 0;
+    bool dc_init = false;
+
     while (1) {
         if (i2s_channel_read(rx_handle, raw_buff, chunksize * sizeof(int32_t), &bytes_read, portMAX_DELAY) == ESP_OK) {
-            for (int i = 0; i < chunksize; i++) {
-                afe_buff[i] = (int16_t)(raw_buff[i] >> 14);
+            if (!dc_init) {
+                dc_est = (float)(raw_buff[0] >> 14);   // start at the first sample, no startup transient
+                dc_init = true;
             }
+
+            int64_t sumsq = 0;
+            for (int i = 0; i < chunksize; i++) {
+                float s = (float)(raw_buff[i] >> 14);
+                dc_est += (s - dc_est) * 0.002f;       // ~5 Hz high-pass: tracks and removes DC
+                float x = s - dc_est;
+                if (x > 32767.0f) x = 32767.0f;
+                else if (x < -32768.0f) x = -32768.0f;
+                afe_buff[i] = (int16_t)x;
+                sumsq += (int64_t)afe_buff[i] * afe_buff[i];
+            }
+
+            // Record this chunk's RMS level in dB (written before the count is bumped)
+            uint32_t n = atomic_load(&raw_count);
+            raw_db[n % VOL_HISTORY] = 20.0f * log10f(sqrtf((float)sumsq / chunksize) + 1.0f);
+            atomic_store(&raw_count, n + 1);
+
             afe_handle->feed(afe_data, afe_buff);
         }
     }
+}
+
+// --- wake score ---
+// Loudest recent frames minus this board's own noise floor (in dB).
+// A board that is always loud scores ~0; the mic you're talking into scores high.
+static float wake_score(void) {
+    uint32_t n = atomic_load(&raw_count);
+    int span = n < VOL_HISTORY ? (int)n : VOL_HISTORY;
+    if (span < 8) return 0;
+
+    float v[VOL_HISTORY];
+    for (int i = 0; i < span; i++) v[i] = raw_db[(n - 1 - i) % VOL_HISTORY];
+
+    for (int i = 1; i < span; i++) {            // insertion sort, ascending
+        float k = v[i];
+        int j = i - 1;
+        while (j >= 0 && v[j] > k) {
+            v[j + 1] = v[j];
+            j--;
+        }
+        v[j + 1] = k;
+    }
+
+    float noise = v[span / 5];                  // ~20th percentile = noise floor
+    float peak = 0;
+    for (int i = span - 8; i < span; i++) peak += v[i];
+    return peak / 8 - noise;                    // 8 loudest frames minus noise floor
 }
 
 // --- Wake Word + VAD State Task ---
@@ -255,7 +314,6 @@ static void detect_and_listen_task(void *arg) {
     int64_t listen_start_ms = 0;
     int64_t last_speech_ms = 0;
 
-    float vol_history[VOL_HISTORY] = {0};
     uint32_t frame_count = 0;
 
     while (1) {
@@ -263,23 +321,21 @@ static void detect_and_listen_task(void *arg) {
         if (!res || res->ret_value == ESP_FAIL) continue;
 
         int64_t now_ms = esp_timer_get_time() / 1000;
-        vol_history[frame_count++ % VOL_HISTORY] = res->data_volume;
+        frame_count++;
+
+#if DEBUG_LEVELS
+        if (!is_listening && frame_count % 31 == 0) {
+            uint32_t n = atomic_load(&raw_count);
+            float latest = n ? raw_db[(n - 1) % VOL_HISTORY] : 0;
+            ESP_LOGI(TAG, "idle: raw level %.1f dB, wake score %.1f dB", latest, wake_score());
+        }
+#endif
 
         // 1. Trigger listening state on wake word
         if (!is_listening && !net_busy && res->wakeup_state == WAKENET_DETECTED) {
-            // Average the volume over the frames covering the wake word
-            int frames = res->wake_word_length / (int)(res->data_size / sizeof(int16_t));
-            if (frames > VOL_HISTORY) frames = VOL_HISTORY;
-            if (frames > (int)frame_count) frames = frame_count;
-            if (frames < 1) frames = 1;
+            wake_volume = wake_score();   // CHANGED: SNR-based score instead of AFE data_volume
 
-            float sum = 0;
-            for (int i = 1; i <= frames; i++) {
-                sum += vol_history[(frame_count - i) % VOL_HISTORY];
-            }
-            wake_volume = sum / frames;
-
-            ESP_LOGI(TAG, ">>> WAKE WORD DETECTED! volume %.1f dB, LED -> GREEN <<<", wake_volume);
+            ESP_LOGI(TAG, ">>> WAKE WORD DETECTED! score %.1f dB, LED -> GREEN <<<", wake_volume);
             is_listening = true;
             speech_started = false;
             listen_start_ms = now_ms;
@@ -348,5 +404,5 @@ void app_main(void) {
 
     xTaskCreatePinnedToCore(net_task, "net_task", 4 * 1024, NULL, 4, &net_task_handle, 0);
     xTaskCreatePinnedToCore(feed_task, "feed_task", 8 * 1024, afe_data, 5, NULL, 0);
-    xTaskCreatePinnedToCore(detect_and_listen_task, "detect_listen", 4 * 1024, afe_data, 5, NULL, 1);
+    xTaskCreatePinnedToCore(detect_and_listen_task, "detect_listen", 6 * 1024, afe_data, 5, NULL, 1);  // CHANGED: 4K -> 6K stack for the extra logging
 }
