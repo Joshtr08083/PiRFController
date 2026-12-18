@@ -85,6 +85,16 @@ if os.getenv("MQTT_USER"):
 client.connect_async("localhost", 1883)
 client.loop_start()
 
+def new_stream():
+    stream = stt.create_stream(update_interval=60) 
+    stream.start()
+    return stream
+
+def transcribe(stream, pcm):
+    audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    stream.add_audio(audio.tolist(), 16000)
+    transcript = stream.update_transcription()
+    return " ".join(line.text.strip() for line in transcript.lines)
 
 def detect_state(text):
     """Last clear 'on'/'off' in the text, or None. Works for any device."""
