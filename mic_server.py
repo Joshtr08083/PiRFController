@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PORT = PORT = int(os.getenv("PORT", "65515"))
-WINDOW = 0.25       # seconds to wait for other mics
+WINDOW = 0.8       # seconds to wait for other mics
 IDLE_TIMEOUT = 3    # give up on a connection that goes quiet
 OUT_DIR = Path("recordings")
 
