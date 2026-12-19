@@ -4,3 +4,4 @@ remotes.json
 models/
 .env
 __pycache__
+audio_logs/
